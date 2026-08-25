@@ -33,7 +33,7 @@ FheUint16
         ↓ cast
 FheUint64
         ↓
-SUM（FheUint64）
+SUM / AVG / VAR（皆為 FheUint64）
 
 批次加密：
 CompactCiphertextList
@@ -42,7 +42,10 @@ FheUint16
         ↓ cast
 FheUint64
         ↓
-SUM（FheUint64）
+SUM / AVG / VAR（皆為 FheUint64）
+
+AVG = SUM / N
+VAR = sum((x_i − avg)²) / N
 ```
 
 因為每筆編碼都加了 `5000` offset，印出攝氏總和時會扣回 `5000 × 筆數`：
@@ -203,6 +206,43 @@ a1b2c3d4...
 明文總和（°C）      = 16.80
 ```
 
+### 7. 同態平均
+
+參數與 `sum` 相同，預設輸出 `./avg.csv`：
+
+```bash
+./encrypter avg -f ./encrypted.csv -k ./fhe_key
+./encrypter avg -f ./encrypted.csv -k ./fhe_key -o ./avg.csv
+./encrypter avg -f ./batched.csv -k ./fhe_key -o ./avg.csv
+```
+
+- 先同態加總，再在 `FheUint64` 上做整數除法 `SUM / N`
+- 輸出仍是加密的 `FheUint64`（`cipher` 欄）
+- 明文攝氏平均：`(encoded_avg - 5000) / 100`
+
+### 8. 同態變異數
+
+```bash
+./encrypter var -f ./encrypted.csv -k ./fhe_key -avg ./avg.csv
+./encrypter var -f ./out.csv -k ./fhe_key -avg ./avg.csv -o ./var.csv
+```
+
+- `-f`：原始溫度密文（逐筆 `out.csv` 或 batch CSV）
+- `-avg`：`avg` 指令產出的平均密文 CSV（必填）
+- `-o`：預設 `./var.csv`
+
+計算母體變異數（編碼空間）：
+
+```text
+VAR = sum((x_i − avg)²) / N
+```
+
+差值在 `FheInt64` 上計算（避免 unsigned underflow），平方後再回到 `FheUint64`。因為 `encoded = 100 × °C + 5000`，攝氏變異數為：
+
+```text
+var_celsius = encoded_var / 10000
+```
+
 完整流程：
 
 ```bash
@@ -212,7 +252,8 @@ a1b2c3d4...
 ./encrypter batch -f ./records.csv -b 4 -k ./fhe_key -o ./batched.csv
 ./encrypter decode -f ./encrypted.csv -o ./decoded.csv
 ./encrypter sum -f ./encrypted.csv -k ./fhe_key -o ./sum.csv
-./encrypter sum -f ./batched.csv -k ./fhe_key -o ./sum_batch.csv
+./encrypter avg -f ./encrypted.csv -k ./fhe_key -o ./avg.csv
+./encrypter var -f ./encrypted.csv -k ./fhe_key -avg ./avg.csv -o ./var.csv
 ```
 
 ## 參數對照
@@ -235,6 +276,13 @@ a1b2c3d4...
 | `sum` | `-f` / `--file` | （必填） | 輸入加密 CSV（逐筆或 batch） |
 | `sum` | `-k` / `--key` | （必填） | key 檔案路徑 |
 | `sum` | `-out` / `--out` / `-o` | （必填） | 加總密文輸出路徑 |
+| `avg` | `-f` / `--file` | （必填） | 輸入加密 CSV（逐筆或 batch） |
+| `avg` | `-k` / `--key` | （必填） | key 檔案路徑 |
+| `avg` | `-out` / `--out` / `-o` | `./avg.csv` | 平均密文輸出路徑 |
+| `var` | `-f` / `--file` | （必填） | 輸入加密 CSV（逐筆或 batch） |
+| `var` | `-k` / `--key` | （必填） | key 檔案路徑 |
+| `var` | `-avg` / `--avg` | （必填） | `avg` 產出的平均密文 CSV |
+| `var` | `-out` / `--out` / `-o` | `./var.csv` | 變異數密文輸出路徑 |
 
 ## 注意事項
 

@@ -1,3 +1,4 @@
+mod arithmetic;
 mod command;
 mod decrypt;
 mod encrypt;

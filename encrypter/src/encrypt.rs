@@ -101,8 +101,43 @@ fn deserialize_compact_list(hex_str: &str) -> Result<CompactCiphertextList> {
     deserialize_hex(hex_str)
 }
 
-fn serialize_sum(ciphertext: &FheUint64) -> Result<String> {
+pub(crate) fn serialize_fhe_u64(ciphertext: &FheUint64) -> Result<String> {
     serialize_hex(ciphertext)
+}
+
+pub(crate) fn deserialize_fhe_u64(hex_str: &str) -> Result<FheUint64> {
+    deserialize_hex(hex_str)
+}
+
+pub(crate) fn write_fhe_u64_csv(path: &Path, ciphertext: &FheUint64) -> Result<()> {
+    ensure_parent_dir(path)?;
+    let mut writer = WriterBuilder::new()
+        .from_path(path)
+        .with_context(|| format!("無法建立輸出檔案 {}", path.display()))?;
+    writer
+        .write_record(["cipher"])
+        .context("寫入密文表頭失敗")?;
+    writer
+        .write_record([serialize_fhe_u64(ciphertext)?])
+        .context("寫入密文失敗")?;
+    writer.flush().context("flush 密文 CSV 失敗")?;
+    Ok(())
+}
+
+pub(crate) fn load_fhe_u64_csv(path: &Path) -> Result<FheUint64> {
+    let mut reader = ReaderBuilder::new()
+        .from_path(path)
+        .with_context(|| format!("無法讀取 CSV {}", path.display()))?;
+    let headers = reader.headers().context("讀取 CSV 表頭失敗")?.clone();
+    let cipher_idx = column_index(&headers, "cipher")?;
+    let record = reader
+        .records()
+        .next()
+        .context("CSV 沒有密文資料列")?
+        .context("解析密文資料列失敗")?;
+    let cipher_hex = record.get(cipher_idx).unwrap_or("").trim();
+    ensure!(!cipher_hex.is_empty(), "cipher 欄位為空");
+    deserialize_fhe_u64(cipher_hex).context("反序列化 FheUint64 密文失敗")
 }
 
 pub(crate) fn encode_temperature(celsius: f64) -> Result<u16> {
@@ -129,7 +164,7 @@ pub(crate) fn enable_server_key(client_key: &ClientKey) {
 }
 
 /// CompressedFheUint16 → decompress → FheUint16 → cast → FheUint64
-fn compressed_to_summand(compressed: CompressedFheUint16) -> FheUint64 {
+pub(crate) fn to_fhe_u64(compressed: CompressedFheUint16) -> FheUint64 {
     let ct16: FheUint16 = compressed.decompress();
     ct16.cast_into()
 }
@@ -335,76 +370,6 @@ pub fn batch_encrypt_csv(
     Ok(())
 }
 
-pub fn sum_csv(file: &Path, key_path: &Path, out: &Path) -> Result<()> {
-    let client_key = load_client_key(key_path)?;
-    let input = load_encrypted_csv(file)?;
-    enable_server_key(&client_key);
-
-    let mut summed: Option<FheUint64> = None;
-    let mut count = 0usize;
-
-    match input {
-        EncryptedInput::Rows(rows) => {
-            ensure!(!rows.is_empty(), "輸入 CSV 沒有可加總的密文列");
-            for (_, compressed) in rows {
-                let value = compressed_to_summand(compressed);
-                summed = Some(match summed {
-                    Some(acc) => acc + value,
-                    None => value,
-                });
-                count += 1;
-                if count.is_multiple_of(10) {
-                    println!("已同態加總 {count} 筆...");
-                }
-            }
-        }
-        EncryptedInput::Batches(batches) => {
-            ensure!(!batches.is_empty(), "輸入 CSV 沒有可加總的 batch");
-            for (batch_index, (timestamps, list)) in batches.into_iter().enumerate() {
-                let expanded = expand_compact_list(&list)?;
-                ensure!(
-                    timestamps.len() == expanded.len(),
-                    "第 {} 個 batch 的 timestamps 數量 ({}) 與 expand 後筆數 ({}) 不一致",
-                    batch_index + 1,
-                    timestamps.len(),
-                    expanded.len()
-                );
-                for ct16 in expanded {
-                    let value: FheUint64 = ct16.cast_into();
-                    summed = Some(match summed {
-                        Some(acc) => acc + value,
-                        None => value,
-                    });
-                    count += 1;
-                }
-                println!("已同態加總 batch {}，累計 {count} 筆...", batch_index + 1);
-            }
-        }
-    }
-
-    let summed = summed.context("沒有可加總的密文")?;
-    ensure_parent_dir(out)?;
-    let mut writer = WriterBuilder::new()
-        .from_path(out)
-        .with_context(|| format!("無法建立輸出檔案 {}", out.display()))?;
-    writer
-        .write_record(["cipher"])
-        .context("寫入加總密文表頭失敗")?;
-    writer
-        .write_record([serialize_sum(&summed)?])
-        .context("寫入加總密文失敗")?;
-    writer.flush().context("flush 加總密文失敗")?;
-
-    let encoded_sum: u64 = summed.decrypt(&client_key);
-    let celsius_sum = (encoded_sum as f64 - TEMP_OFFSET_CENTI_C as f64 * count as f64) / 100.0;
-
-    println!("同態加總完成：{count} 筆（SUM 位於 FheUint64）");
-    println!("明文總和（編碼整數）= {encoded_sum}");
-    println!("明文總和（°C）      = {celsius_sum:.2}");
-    println!("加總密文已寫入 {}", out.display());
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,8 +395,7 @@ mod tests {
         let right = encode_temperature(3.45).unwrap();
         let compressed_left = CompressedFheUint16::try_encrypt(left, &client_key).unwrap();
         let compressed_right = CompressedFheUint16::try_encrypt(right, &client_key).unwrap();
-        let encrypted_sum =
-            compressed_to_summand(compressed_left) + compressed_to_summand(compressed_right);
+        let encrypted_sum = to_fhe_u64(compressed_left) + to_fhe_u64(compressed_right);
         let decrypted: u64 = encrypted_sum.decrypt(&client_key);
         assert_eq!(decrypted, u64::from(left) + u64::from(right));
     }
