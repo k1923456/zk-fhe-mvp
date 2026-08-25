@@ -2,3 +2,4 @@
 **/*.rs.bk
 *.csv
 *_key
+encrypter
