@@ -151,13 +151,13 @@ cargo build --release
 ./target/release/encrypter genkey -out ./fhe_key
 # 或沿用已用來加密 out_10.csv 的同一把 key
 cd ../integration_service
-docker compose up --build
+docker compose up --build -d
 ```
 
 自訂 key 路徑：
 
 ```bash
-FHE_KEY_FILE=/absolute/path/to/fhe_key docker compose up --build
+FHE_KEY_FILE=/absolute/path/to/fhe_key docker compose up --build -d
 ```
 
 服務：
