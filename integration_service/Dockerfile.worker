@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+
+FROM rust:1.91.1-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY bins ./bins
+# sharing=locked：與 Dockerfile.api 共用 registry cache 時改為排隊，避免解壓競爭
+RUN --mount=type=cache,id=integration-cargo-registry,sharing=locked,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=integration-cargo-git,sharing=locked,target=/usr/local/cargo/git \
+    --mount=type=cache,id=integration-worker-target,sharing=locked,target=/app/target \
+    cargo build --release --bin worker --features fhe \
+    && cp /app/target/release/worker /tmp/worker
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /tmp/worker /usr/local/bin/worker
+ENV FHE_KEY_PATH=/keys/fhe_key
+CMD ["worker"]

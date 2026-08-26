@@ -1,0 +1,60 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: fhe
+      POSTGRES_PASSWORD: fhe
+      POSTGRES_DB: fhe
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fhe -d fhe"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://fhe:fhe@postgres:5432/fhe
+      API_BIND: 0.0.0.0:8080
+      FHE_KEY_PATH: /keys/fhe_key
+      MAX_INGEST: "100"
+      BATCH_SIZE: "10"
+      RUST_LOG: info
+    volumes:
+      - ${FHE_KEY_FILE:-../encrypter/fhe_key}:/keys/fhe_key:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    environment:
+      DATABASE_URL: postgres://fhe:fhe@postgres:5432/fhe
+      FHE_KEY_PATH: /keys/fhe_key
+      BATCH_SIZE: "10"
+      MAX_ATTEMPTS: "5"
+      POLL_INTERVAL_SECS: "2"
+      LEASE_SECS: "600"
+      RUST_LOG: info
+    volumes:
+      - ${FHE_KEY_FILE:-../encrypter/fhe_key}:/keys/fhe_key:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
